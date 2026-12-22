@@ -7,7 +7,7 @@
     tools/embed_sdk.py --verify-upstream  the release at sdk.json's url matches the pin
 
 To move to a new SDK release, change `version`, `sha256` and `url` in sdk.json to the values in that
-release's SHA256SUMS, then run --fetch.
+release's SHA256SUMS for `mioti-sdk-engine.iife.js`, then run --fetch.
 """
 
 import argparse

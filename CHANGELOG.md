@@ -2,6 +2,17 @@
 
 This project follows [semantic versioning](https://semver.org).
 
+## 0.3.0
+
+- Multiplayer rooms: `Mioti.create_room`, `join_room`, `find_room` and `invited_room`, and
+  `MiotiRoom` with a reliable `game` channel and an unordered `fast` one, for JSON or bytes.
+- `MiotiMultiplayerPeer`: Godot's high-level multiplayer over a room. The host is peer 1; reliable
+  transfers use `game`, unreliable ones `fast`. A whole frame's messages cross to the browser SDK in
+  one call each way.
+- In mock mode, rooms run over ENet on 127.0.0.1, so two editor instances can play together.
+- Embeds `@mioti/sdk` 0.2.0's engine script (`mioti-sdk-engine.iife.js`), which adds rooms.
+- The sample opens a rooms demo.
+
 ## 0.2.0
 
 - The plugin checks the Web export setup when you enable it, and from

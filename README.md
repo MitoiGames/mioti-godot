@@ -1,6 +1,7 @@
 # MIOTI Games SDK for Godot 4
 
-Cloud saves, scores and leaderboards for Godot games on MIOTI Games, as the autoload `Mioti`. Works
+Cloud saves, scores, leaderboards and multiplayer rooms for Godot games on MIOTI Games, as the
+autoload `Mioti`. Works
 with Godot 4.3 and later, and is tested on 4.8.
 
 The addon embeds the [MIOTI browser SDK](https://github.com/MitoiGames/mioti-sdk-js), pinned by
@@ -50,12 +51,52 @@ can't submit scores), `quota_exceeded`, `rate_limited`, `too_large`, `invalid`, 
 and error codes are in the browser SDK's
 [protocol schema](https://github.com/MitoiGames/mioti-sdk-js/tree/main/schema).
 
-Multiplayer rooms aren't in the Godot addon yet.
+## Multiplayer
+
+Rooms hold one host and up to three guests (five with `maxPlayers: 6`), connected over WebRTC.
+Players must be signed in: for a guest, opening a room fails with `unauthenticated` and MIOTI asks
+them to sign in. Offer local play or bots meanwhile.
+
+With Godot's high-level multiplayer (`@rpc`, `MultiplayerSpawner`, `MultiplayerSynchronizer`):
+
+```gdscript
+var peer := MiotiMultiplayerPeer.new()
+var result := await peer.host()                # or peer.join(code), peer.find()
+if result.ok:
+    multiplayer.multiplayer_peer = peer
+    code_label.text = peer.room.code           # others join with this code
+```
+
+The host is peer 1, as with ENet. Guests connect only to the host, which relays anything between
+guests (`SceneMultiplayer.server_relay`, on by default). Reliable RPCs travel on a reliable, ordered
+channel; `unreliable` and `unreliable_ordered` ones on an unordered channel that never retransmits,
+so a lost snapshot doesn't hold up the next. Packets are at most 16 KiB.
+
+- `peer.host({"publicRoom": true})` lets `peer.find()` match the room. Default rooms are code-only.
+- `peer.host({"maxPlayers": 6})` makes six seats instead of four.
+- `await Mioti.invited_room()` gives the code from an invite link the player opened, or `null`.
+  When the host is in a room, MIOTI's Play bar shows an **Invite** button with a link and QR code.
+- `peer.refuse_new_connections = true` locks the room.
+- Handle `not_found`, `full`, `locked`, `host_away` and `duplicate`. There's no host migration: when
+  the host leaves, guests get `server_disconnected`.
+- Rooms are unranked: once a session opens a room, `submit_score` fails with `invalid`.
+- Every packet from a peer is untrusted. Let the host decide what happens.
+
+Without the high-level API, `Mioti.create_room()`, `join_room(code)` and `find_room()` give a
+`MiotiRoom`: `send(id, data, channel)`, `broadcast(data, channel)`, `lock()`, `close()`, and the
+`peer`, `message` and `status` signals. `data` is a `PackedByteArray` or anything
+`JSON.stringify` takes; `channel` is `"game"` (reliable) or `"fast"`.
+
+**Testing.** In the editor and other exports than the web, rooms run over ENet on this computer:
+run two instances (*Debug → Customize Run Instances*), host in one and join with any code in the
+other. For the web export, [`mioti preview`](https://github.com/MitoiGames/mioti-cli) runs a local
+room service, and `--players 2` opens a tab for each player.
 
 ## Sample and tests
 
-This repository is a Godot project. Open `project.godot` and run `sample/main.tscn`. The headless
-checks run in mock mode:
+This repository is a Godot project. Open `project.godot` and run `sample/main.tscn`, which calls
+the SDK and opens the rooms demo (`sample/rooms.tscn`). The headless checks run in mock mode,
+including rooms and `MiotiMultiplayerPeer` over ENet:
 
 ```sh
 godot --headless --path . --import
@@ -67,7 +108,7 @@ python3 tools/embed_sdk.py --check
 
 Set `version`, `sha256` and `url` in `sdk.json` from the new
 [browser SDK release](https://github.com/MitoiGames/mioti-sdk-js/releases)'s `SHA256SUMS`, then run
-`python3 tools/embed_sdk.py --fetch`. It downloads the release's `mioti-sdk.iife.js`, refuses it if
+`python3 tools/embed_sdk.py --fetch`. It downloads the release's `mioti-sdk-engine.iife.js`, refuses it if
 its checksum doesn't match, and rewrites `addons/mioti/sdk_source.gd`. CI fails if that file doesn't
 match `sdk.json`.
 

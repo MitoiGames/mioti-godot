@@ -6,6 +6,11 @@ extends Control
 
 
 func _ready() -> void:
+	var rooms := Button.new()
+	rooms.text = "Open the rooms demo"
+	rooms.position = Vector2(16, 400)
+	rooms.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://sample/rooms.tscn"))
+	add_child(rooms)
 	_line("mode: %s, sdk %s" % [Mioti.mode, Mioti.sdk_version])
 	_line("ready: %s" % _show(await Mioti.ready()))
 	_line("save: %s" % _show(await Mioti.save(0, "hello")))
