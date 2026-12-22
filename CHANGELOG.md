@@ -2,6 +2,10 @@
 
 This project follows [semantic versioning](https://semver.org).
 
+## 0.4.1
+
+- First public release. Release assets now carry GitHub build provenance attestations; check one with `gh attestation verify <file> -R MitoiGames/mioti-godot`. No code changes.
+
 ## 0.4.0
 
 - Rooms: `MiotiRoom.roster` and `roster_changed`, who is in the room with display names, and
