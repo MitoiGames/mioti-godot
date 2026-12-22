@@ -9,9 +9,14 @@ extends Node
 ## Every call returns a Dictionary: `{ "ok": true, "value": ... }` or
 ## `{ "ok": false, "code": "...", "message": "..." }`. Await it:
 ##     var result = await Mioti.save(0, "progress")
+##
+## Rooms: `create_room`, `join_room` and `find_room` give a `MiotiRoom`, and `MiotiMultiplayerPeer`
+## runs Godot's high-level multiplayer on one. In mock mode rooms run over ENet on this computer.
 
 const PROTOCOL := 1
 const SdkSource := preload("res://addons/mioti/sdk_source.gd")
+const JsRoom := preload("res://addons/mioti/js_room.gd")
+const LocalRoom := preload("res://addons/mioti/local_room.gd")
 const MOCK_PATH := "user://mioti_mock.json"
 
 ## The SDK version this addon carries.
@@ -26,6 +31,7 @@ signal failed(method: String, code: String, message: String)
 
 var _glue: JavaScriptObject
 var _mock := {"saves": {}, "boards": {}}
+var _rooms: Array[MiotiRoom] = []
 
 
 class _Pending:
@@ -42,6 +48,8 @@ class _Pending:
 
 
 func _ready() -> void:
+	# Rooms send and receive after the game's own _process, once a frame.
+	process_priority = 1000
 	if OS.has_feature("web"):
 		var source := Marshalls.base64_to_utf8(SdkSource.SOURCE_BASE64)
 		JavaScriptBridge.eval("if (!window.Mioti) {" + source + "; window.Mioti = Mioti;}", true)
@@ -91,6 +99,60 @@ func submit_score(board: String, score: int) -> Dictionary:
 
 func get_leaderboard(board: String, limit: int = 10) -> Dictionary:
 	return await _call("getLeaderboard", [board, {"limit": limit}])
+
+
+## Hosts a room. Options: `publicRoom` (true lets `find_room` match it), `maxPlayers` (4, or 6),
+## `relayOnly` (always use the relay), and in mock mode `mock_port`. `value` is a `MiotiRoom`.
+## Players must be signed in: guests get `unauthenticated`, and the platform asks them to sign in.
+func create_room(options: Dictionary = {}) -> Dictionary:
+	return await _open_room("create", "", options)
+
+
+## Joins the room with this code, typed by the player or from `invited_room()`. Fails with
+## `not_found`, `full`, `locked`, `host_away`, `duplicate` or `unauthenticated`.
+func join_room(code: String, options: Dictionary = {}) -> Dictionary:
+	return await _open_room("join", code, options)
+
+
+## Joins an open public room of this game and build, or fails with `not_found`: then host one.
+func find_room(options: Dictionary = {}) -> Dictionary:
+	return await _open_room("find", "", options)
+
+
+## The room code from an invite link the player opened, or null. Opens no connection.
+func invited_room() -> Dictionary:
+	if not _glue:
+		await get_tree().process_frame
+		return {"ok": true, "value": null}
+	var result: Dictionary = await _Pending.new(_glue.rooms.invited()).finished
+	return result
+
+
+func _open_room(kind: String, code: String, options: Dictionary) -> Dictionary:
+	var result: Dictionary
+	if _glue:
+		var picked := {}
+		for key in ["publicRoom", "maxPlayers", "relayOnly"]:
+			if options.has(key):
+				picked[key] = options[key]
+		result = await _Pending.new(_glue.rooms.open(kind, code, JSON.stringify(picked))).finished
+		if result.get("ok", false):
+			result.value.backend = JsRoom.new(_glue.rooms, float(result.value.handle))
+	else:
+		result = await LocalRoom.open(kind, options, get_tree())
+	if not result.get("ok", false):
+		failed.emit(kind + "_room", str(result.get("code", "unavailable")), str(result.get("message", "")))
+		return result
+	var room := MiotiRoom.new(result.value.backend, result.value)
+	_rooms.append(room)
+	return {"ok": true, "value": room}
+
+
+func _process(_delta: float) -> void:
+	for room in _rooms.duplicate():
+		room._pump()
+		if not room.is_open:
+			_rooms.erase(room)
 
 
 func _call(method: String, args: Array) -> Dictionary:
