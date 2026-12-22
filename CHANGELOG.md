@@ -2,6 +2,15 @@
 
 This project follows [semantic versioning](https://semver.org).
 
+## 0.2.0
+
+- The plugin checks the Web export setup when you enable it, and from
+  *Project → Tools → MIOTI: Check web export…*. It offers to fix what would stop the game running on
+  MIOTI: it adds a Web preset if there's none, turns threads off and ETC2/ASTC textures on in Web
+  presets, and turns on ETC2/ASTC import. Other presets and options stay as they were.
+- The `Mioti` autoload is added when the plugin is enabled and removed when it's disabled, not on
+  every editor start and exit. A project upgraded from 0.1.0 gets it back if it's missing.
+
 ## 0.1.0
 
 First release from this repository.
