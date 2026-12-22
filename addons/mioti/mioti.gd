@@ -143,9 +143,30 @@ func _open_room(kind: String, code: String, options: Dictionary) -> Dictionary:
 	if not result.get("ok", false):
 		failed.emit(kind + "_room", str(result.get("code", "unavailable")), str(result.get("message", "")))
 		return result
-	var room := MiotiRoom.new(result.value.backend, result.value)
+	var room := MiotiRoom.new(result.value.backend, result.value, self)
 	_rooms.append(room)
 	return {"ok": true, "value": room}
+
+
+## Tells MIOTI what the player is using now: `kbm`, `gamepad` or `touch`. MIOTI fades its own
+## fullscreen controls for gamepad and touch players. At most four a second.
+func set_input_mode(mode: String) -> Dictionary:
+	return await _call("setInputMode", [mode])
+
+
+## What MIOTI knows about the device before the game reads any input, as `value`:
+## `{"touch": bool, "pointer": "coarse" or "fine", "gamepads": int}`.
+func input_hint() -> Dictionary:
+	var result := await _call("ready", [])
+	if not result.ok:
+		return result
+	var hint: Variant = result.value.get("input")
+	return {"ok": true, "value": hint if hint is Dictionary else _local_hint()}
+
+
+func _local_hint() -> Dictionary:
+	var touch := DisplayServer.is_touchscreen_available()
+	return {"touch": touch, "pointer": "coarse" if touch else "fine", "gamepads": mini(Input.get_connected_joypads().size(), 16)}
 
 
 func _process(_delta: float) -> void:
@@ -219,7 +240,15 @@ func _mock_call(method: String, args: Array) -> Dictionary:
 	var player_info := {"displayName": "Mock Player"}
 	match method:
 		"ready":
-			return {"ok": true, "value": {"protocol": PROTOCOL, "signedIn": true, "player": player_info}}
+			return {"ok": true, "value": {"protocol": PROTOCOL, "signedIn": true, "player": player_info, "input": _local_hint()}}
+		"setInputMode":
+			if not str(args[0]) in ["kbm", "gamepad", "touch"]:
+				return _err("invalid", "mode must be \"kbm\", \"gamepad\" or \"touch\"")
+			return {"ok": true, "value": null}
+		"multiplayerShare":
+			return {"ok": true, "value": null}
+		"multiplayerInviteLink":
+			return {"ok": true, "value": null}
 		"player":
 			return {"ok": true, "value": player_info}
 		"save", "load", "deleteSave":

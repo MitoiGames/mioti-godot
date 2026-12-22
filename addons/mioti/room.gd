@@ -22,6 +22,8 @@ extends RefCounted
 signal peer(id: String, online: bool)
 ## A message arrived. `data` is a `PackedByteArray` or a decoded JSON value.
 signal message(from: String, data: Variant, channel: String)
+## Who is in the room changed. `roster` is the new `roster`.
+signal roster_changed(roster: Array[Dictionary])
 ## `connected`, `reconnecting`, `locked`, `unlocked`, `closed`, `negotiation_failed`,
 ## `peer_unavailable`, `overflow`, or a room error code.
 signal status(status: String)
@@ -38,14 +40,19 @@ var is_host := false
 var locked := false
 ## Connected peers' IDs.
 var peers: PackedStringArray = []
+## Who is in the room, host first: `[{"id": seat, "name": display name}]`, from the room service.
+## Names aren't unique: tell players apart by `id`.
+var roster: Array[Dictionary] = []
 ## False once the room has closed.
 var is_open := true
 
 var _backend: RefCounted
+var _sdk: Node
 
 
-func _init(backend: RefCounted, info: Dictionary) -> void:
+func _init(backend: RefCounted, info: Dictionary, sdk: Node = null) -> void:
 	_backend = backend
+	_sdk = sdk
 	code = str(info.get("code", ""))
 	id = str(info.get("id", ""))
 	is_host = bool(info.get("isHost", false))
@@ -70,6 +77,21 @@ func lock(value: bool = true) -> void:
 		_backend.lock(value)
 
 
+## Host only: MIOTI leaves fullscreen and opens its Invite panel, with the room's link and QR code.
+## Awaitable; returns the usual result Dictionary.
+func share() -> Dictionary:
+	if not is_host or _sdk == null:
+		return {"ok": false, "code": "invalid", "message": "Only the host can share a room."}
+	return await _sdk._call("multiplayerShare", [])
+
+
+## Host only: the room's invite link, built by MIOTI, as `value` (a String, or null outside MIOTI).
+func invite_link() -> Dictionary:
+	if not is_host or _sdk == null:
+		return {"ok": true, "value": null}
+	return await _sdk._call("multiplayerInviteLink", [])
+
+
 ## Reconnects now instead of waiting. Brief drops reconnect by themselves.
 func reconnect() -> void:
 	if is_open:
@@ -84,6 +106,18 @@ func close() -> void:
 	_backend.close()
 	peers = []
 	status.emit("closed")
+
+
+func _set_roster(seats: Variant) -> void:
+	if not seats is Array:
+		return
+	var next: Array[Dictionary] = []
+	for seat: Variant in seats:
+		if seat is Dictionary and seat.has("id") and seat.has("name"):
+			next.append({"id": str(seat.id), "name": str(seat.name)})
+	if next != roster:
+		roster = next
+		roster_changed.emit(roster.duplicate(true))
 
 
 func _queue(to: String, data: Variant, channel: String) -> bool:
@@ -130,6 +164,8 @@ func _pump() -> void:
 			"msg":
 				var data: Variant = Marshalls.base64_to_raw(event.b64) if event.has("b64") else event.get("value")
 				message.emit(str(event.from), data, str(event.ch))
+			"roster":
+				_set_roster(event.get("seats", []))
 			"status":
 				var what := str(event.status)
 				if what == "locked" or what == "unlocked":

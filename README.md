@@ -76,6 +76,12 @@ so a lost snapshot doesn't hold up the next. Packets are at most 16 KiB.
 - `peer.host({"maxPlayers": 6})` makes six seats instead of four.
 - `await Mioti.invited_room()` gives the code from an invite link the player opened, or `null`.
   When the host is in a room, MIOTI's Play bar shows an **Invite** button with a link and QR code.
+  From inside the game, even in fullscreen, `await peer.room.share()` leaves fullscreen and opens
+  that panel, and `await peer.room.invite_link()` gives the link to copy
+  (`DisplayServer.clipboard_set`) or show in your lobby.
+- `peer.room.roster` lists who is in the room, host first, as `[{"id", "name"}]`, and
+  `roster_changed` fires when it changes. `peer.name_of(peer_id)` gives a peer's display name.
+  Names aren't unique: tell players apart by peer ID.
 - `peer.refuse_new_connections = true` locks the room.
 - Handle `not_found`, `full`, `locked`, `host_away` and `duplicate`. There's no host migration: when
   the host leaves, guests get `server_disconnected`.
@@ -91,6 +97,13 @@ Without the high-level API, `Mioti.create_room()`, `join_room(code)` and `find_r
 run two instances (*Debug → Customize Run Instances*), host in one and join with any code in the
 other. For the web export, [`mioti preview`](https://github.com/MitoiGames/mioti-cli) runs a local
 room service, and `--players 2` opens a tab for each player.
+
+## Input
+
+`await Mioti.input_hint()` tells you about the device before the player presses anything:
+`{"touch", "pointer" ("coarse" or "fine"), "gamepads"}`. When the player switches, call
+`Mioti.set_input_mode("kbm" | "gamepad" | "touch")`: MIOTI fades its own fullscreen controls for
+gamepad and touch players. At most four calls a second.
 
 ## Sample and tests
 

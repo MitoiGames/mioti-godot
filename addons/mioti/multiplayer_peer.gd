@@ -43,6 +43,16 @@ func find(options: Dictionary = {}) -> Dictionary:
 	return _attach(await Mioti.find_room(options))
 
 
+## The display name of a Godot peer, from the room's roster, or "".
+func name_of(peer: int) -> String:
+	if room == null:
+		return ""
+	for seat in room.roster:
+		if peer_id(seat.id) == peer:
+			return seat.name
+	return ""
+
+
 ## The Godot peer ID of a seat: 1 for the host, a stable positive number for each guest.
 static func peer_id(seat: String) -> int:
 	if seat == "host":

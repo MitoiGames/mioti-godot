@@ -35,6 +35,10 @@ func _run() -> void:
 
 	var ready := await Mioti.ready()
 	_expect(ready.ok and ready.value.signedIn, "ready() resolves signed in")
+	var hint := await Mioti.input_hint()
+	_expect(hint.ok and hint.value.pointer in ["coarse", "fine"] and hint.value.gamepads >= 0, "input_hint() describes the device")
+	_expect((await Mioti.set_input_mode("gamepad")).ok, "set_input_mode() takes gamepad")
+	_expect((await Mioti.set_input_mode("mouse")).code == "invalid", "set_input_mode() refuses anything else")
 
 	var saved := await Mioti.save(0, "hello")
 	_expect(saved.ok and saved.value.version == 1, "save() returns version 1")
@@ -126,6 +130,8 @@ func _rooms() -> void:
 	guest.message.connect(func(from: String, data: Variant, channel: String) -> void: guest_log.append([from, data, channel]))
 	_expect(not guest.is_host and guest.id.begins_with("local-"), "the guest has its own seat")
 	_expect(await _until(func() -> bool: return host.peers.size() == 1 and guest.peers == PackedStringArray(["host"])), "both sides see each other")
+	var both := [{"id": "host", "name": "Mock Player"}, {"id": guest.id, "name": "Mock Player 2"}]
+	_expect(await _until(func() -> bool: return host.roster == both and guest.roster == both), "both sides get the roster")
 
 	_expect(host.send(guest.id, {"hp": 3}), "the host sends JSON")
 	host.broadcast(PackedByteArray([1, 2, 3]), "fast")
@@ -145,6 +151,9 @@ func _rooms() -> void:
 	_expect(third.ok, "an unlocked room admits again")
 	third.value.close()
 	_expect(await _until(func() -> bool: return host_peers.count([third.value.id, false]) == 1), "the host sees a guest leave")
+	_expect(await _until(func() -> bool: return host.roster.size() == 2), "the roster drops a guest who leaves")
+	_expect(not (await guest.share()).ok, "only the host can share")
+	_expect((await host.share()).ok and (await host.invite_link()).value == null, "share and invite_link answer in mock mode")
 
 	var guest_status := []
 	guest.status.connect(func(s: String) -> void: guest_status.append(s))
@@ -179,6 +188,7 @@ func _multiplayer_peer() -> void:
 	sides.Guest.api.multiplayer_peer = guest_peer
 	var guest_id := MiotiMultiplayerPeer.peer_id(guest_peer.room.id)
 	_expect(await _until(func() -> bool: return sides.Host.api.get_peers().has(guest_id) and sides.Guest.api.get_peers().has(1)), "Godot sees both peers")
+	_expect(await _until(func() -> bool: return host_peer.name_of(guest_id) == "Mock Player 2" and guest_peer.name_of(1) == "Mock Player"), "name_of reads the roster")
 	_expect(sides.Guest.api.get_unique_id() == guest_id and sides.Host.api.is_server(), "peer IDs: 1 for the host, the seat's for the guest")
 	sides.Guest.echo.ping.rpc_id(1, 7)
 	sides.Guest.echo.fast_ping.rpc_id(1, 8)
