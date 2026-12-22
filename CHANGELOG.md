@@ -2,6 +2,19 @@
 
 This project follows [semantic versioning](https://semver.org).
 
+## 0.5.0
+
+- Stats and declared leaderboards: `Mioti.report_stats(stats)`, `Mioti.get_stats()` and
+  `Mioti.report_room_result(results)`, which fails with `not_supported` for now. The game declares
+  its stats and boards in `mioti.json`; `mioti pack` puts it at the ZIP root. The addon checks each
+  report's shape before sending it, and stats results hold ints.
+- Mock mode keeps stats with the declaration's aggregates (`sum`, `max`, `min`, `last`, `streak`),
+  read from `res://mioti.json`, and shows declared boards through `get_leaderboard`. It accepts
+  undeclared stats with a warning, once per stat, that holds a declaration to paste. It refuses a
+  declaration that breaks the rules or changes a stat's aggregate, and `submit_score` to a board a
+  stat feeds.
+- Embeds `@mioti/sdk` 0.4.0, which carries the stats calls and passes `not_supported` through.
+
 ## 0.4.1
 
 - First public release. Release assets now carry GitHub build provenance attestations; check one with `gh attestation verify <file> -R MitoiGames/mioti-godot`. No code changes.

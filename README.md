@@ -1,6 +1,6 @@
 # MIOTI Games SDK for Godot 4
 
-Cloud saves, scores, leaderboards and multiplayer rooms for Godot games on MIOTI Games, as the
+Cloud saves, scores, stats, leaderboards and multiplayer rooms for Godot games on MIOTI Games, as the
 autoload `Mioti`. Works
 with Godot 4.3 and later, and is tested on 4.8.
 
@@ -28,7 +28,8 @@ version and SHA-256 in [`sdk.json`](sdk.json). It has no other dependencies.
    ```
 
 In the editor and in exports other than the web, `Mioti` runs in mock mode: saves go to
-`user://mioti_mock.json` and scores to a local leaderboard, so you can test without the platform.
+`user://mioti_mock.json` and scores and stats to a local leaderboard, so you can test without the
+platform.
 
 ## Use
 
@@ -45,11 +46,69 @@ var top = await Mioti.get_leaderboard("main", 10)
 
 Slots are 0 to 4. Board names match `^[a-z0-9-]{1,32}$`. Error codes: `unauthenticated` (guests
 can't submit scores), `quota_exceeded`, `rate_limited`, `too_large`, `invalid`, `unavailable`,
-`version_conflict`. Signals: `connected(signed_in, display_name)` and `failed(method, code, message)`.
+`version_conflict` and `not_supported`. Signals: `connected(signed_in, display_name)`
+and `failed(method, code, message)`.
 
 `Mioti.sdk_version` reports the browser SDK version the addon carries. Exact message formats, limits
 and error codes are in the browser SDK's
 [protocol schema](https://github.com/MitoiGames/mioti-sdk-js/tree/main/schema).
+
+## Stats and leaderboards
+
+The game reports what happened in a match, and MIOTI adds it up and keeps the boards on the game's
+store page. Declare the stats and boards in `mioti.json` at the root of your project, next to
+`project.godot`:
+
+```json
+{
+  "mioti": 1,
+  "stats": {
+    "kills":            { "aggregate": "sum", "maximum": 40 },
+    "match-won":        { "aggregate": "streak" },
+    "fastest-exfil-ms": { "aggregate": "min", "maximum": 600000 }
+  },
+  "boards": [
+    { "id": "kills", "stat": "kills", "title": "Kills" },
+    { "id": "win-streak", "stat": "match-won", "title": "Best win streak" },
+    { "id": "fastest-exfil", "stat": "fastest-exfil-ms", "title": "Fastest exfil", "format": "duration" }
+  ]
+}
+```
+
+- `stats`: 1 to 16 stat IDs (`^[a-z0-9-]{1,32}$`), each with an `aggregate`. `sum` adds,
+  `max` keeps the highest, `min` the lowest, `last` the latest, and `streak` counts `true` reports
+  in a row and keeps the best run. `maximum` (not on a streak) is the most one report may carry.
+- `boards`: up to 8, in the order the store page shows them, each fed by one stat. A `min` board
+  ranks the lowest value first; the others rank the highest first. `format` is `number` (the
+  default) or `duration`, in milliseconds. `title` is 1 to 40 UTF-16 units, with no control characters.
+- A stat's aggregate can never change once a build declares it: use a new stat ID instead.
+
+`mioti pack build/web My-Game.zip`, run from the project root, puts `mioti.json` at the ZIP's root
+and checks it; `mioti check` checks it alone. A build whose declaration is refused still publishes,
+with every stats report failing with `invalid` and the reason.
+
+```gdscript
+var result = await Mioti.report_stats({"kills": 7, "match-won": true, "fastest-exfil-ms": 41250})
+# value: {"stats": {"kills": {"value": 19}, "match-won": {"value": 3, "current": 2}, ...}}
+var mine = await Mioti.get_stats()             # the same shape, without reporting
+var top = await Mioti.get_leaderboard("kills") # a declared board, best first
+```
+
+A report holds 1 to 16 stats, each an `int` from 0 to 2^53 - 1, or a `bool` for a streak. The
+addon refuses anything else with `invalid` before sending it, and MIOTI refuses the whole report
+with `invalid` if any stat isn't declared, has the wrong type or is over its `maximum`. Guests get
+`unauthenticated`; a session that opened a room and private tests get `invalid`.
+`submit_score` to a board that a stat feeds fails with `invalid`; boards no stat feeds still take
+`submit_score`.
+
+`Mioti.report_room_result([{"seat": id, "stats": {...}}])` is for a host to report each seat of a
+room's match. It always fails with `not_supported` for now.
+
+In mock mode the addon reads `res://mioti.json` and applies the same aggregates and rules. A stat
+you report without declaring it is kept anyway, as a `sum` or for a `bool` a `streak`, and the
+Output panel shows a warning, once per stat, with a declaration to paste. MIOTI itself refuses
+undeclared stats, so declare each one before you upload. Mock stats live in
+`user://mioti_mock.json`: delete it to start over after changing an aggregate.
 
 ## Multiplayer
 
@@ -85,7 +144,8 @@ so a lost snapshot doesn't hold up the next. Packets are at most 16 KiB.
 - `peer.refuse_new_connections = true` locks the room.
 - Handle `not_found`, `full`, `locked`, `host_away` and `duplicate`. There's no host migration: when
   the host leaves, guests get `server_disconnected`.
-- Rooms are unranked: once a session opens a room, `submit_score` fails with `invalid`.
+- Rooms are unranked: once a session opens a room, `submit_score` and `report_stats`
+  fail with `invalid`.
 - Every packet from a peer is untrusted. Let the host decide what happens.
 
 Without the high-level API, `Mioti.create_room()`, `join_room(code)` and `find_room()` give a

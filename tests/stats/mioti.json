@@ -1,0 +1,19 @@
+{
+  "mioti": 1,
+  "stats": {
+    "kills":      { "aggregate": "sum", "maximum": 40 },
+    "exfils":     { "aggregate": "sum", "maximum": 10 },
+    "rounds-won": { "aggregate": "sum", "maximum": 10 },
+    "match-won":  { "aggregate": "streak" },
+    "fastest-exfil-ms": { "aggregate": "min", "maximum": 600000 },
+    "best-round": { "aggregate": "max" },
+    "level":      { "aggregate": "last" }
+  },
+  "boards": [
+    { "id": "rounds-won", "stat": "rounds-won", "title": "Rounds won" },
+    { "id": "win-streak", "stat": "match-won", "title": "Best win streak" },
+    { "id": "kills", "stat": "kills", "title": "Kills" },
+    { "id": "fastest-exfil", "stat": "fastest-exfil-ms", "title": "Fastest exfil", "format": "duration" }
+  ],
+  "later": "unknown top-level fields are ignored"
+}

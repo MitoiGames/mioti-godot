@@ -8,6 +8,7 @@ extends Node
 const SdkSource := preload("res://addons/mioti/sdk_source.gd")
 const WebExport := preload("res://addons/mioti/web_export.gd")
 const Echo := preload("res://tests/echo.gd")
+const Stats := preload("res://addons/mioti/stats.gd")
 const PORT := 24689
 
 var _failures := 0
@@ -17,6 +18,8 @@ func _ready() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Mioti.MOCK_PATH))
 	Mioti._mock = {"saves": {}, "boards": {}}
 	await _run()
+	await _stats()
+	_declarations()
 	_web_export()
 	await _rooms()
 	await _multiplayer_peer()
@@ -71,6 +74,159 @@ func _run() -> void:
 	var top := await Mioti.get_leaderboard("main")
 	_expect(top.ok and top.value.size() == 1 and top.value[0].score == 42, "the leaderboard shows the best")
 	_expect(top.ok and Time.get_unix_time_from_datetime_string(str(top.value[0].achievedAt)) > 0, "achievedAt is a timestamp")
+
+
+## Points the mock at a declaration and forgets what it read and warned about.
+func _use_declaration(path: String) -> void:
+	Mioti._declaration_path = path
+	Mioti._declaration = null
+	Mioti._discovered = {}
+
+
+func _value(result: Dictionary, id: String) -> Variant:
+	return result.value.stats[id].value if result.ok and result.value.stats.has(id) else null
+
+
+func _stats() -> void:
+	Mioti._mock.erase("stats")
+	_use_declaration("res://tests/stats/mioti.json")
+	var failures := []
+	var on_failed := func(method: String, code: String, _message: String) -> void: failures.append([method, code])
+	Mioti.failed.connect(on_failed)
+
+	_expect((await Mioti.report_stats({})).code == "invalid", "report_stats() refuses no stats")
+	var many := {}
+	for i in 17:
+		many["s%d" % i] = 1
+	_expect((await Mioti.report_stats(many)).code == "invalid", "report_stats() refuses more than 16 stats")
+	_expect((await Mioti.report_stats({"Kills": 1})).code == "invalid", "stat IDs must match the pattern")
+	_expect((await Mioti.report_stats({"kills\n": 1})).code == "invalid", "a stat ID can't end in a newline")
+	_expect((await Mioti.report_stats({"kills": -1})).code == "invalid", "a negative value is refused")
+	_expect((await Mioti.report_stats({"kills": 1.5})).code == "invalid", "a float is refused")
+	_expect((await Mioti.report_stats({"kills": Stats.MAX_VALUE + 1})).code == "invalid", "a value over 2^53 - 1 is refused")
+	_expect((await Mioti.report_stats({"kills": "7"})).code == "invalid", "a string value is refused")
+	_expect(failures.size() == 8 and failures[0] == ["reportStats", "invalid"], "refused calls emit failed")
+
+	var first := await Mioti.report_stats({"kills": 7, &"match-won": true, "fastest-exfil-ms": 5000, "best-round": 3, "level": 4})
+	_expect(first.ok and _value(first, "kills") == 7, "a sum starts at the first report")
+	_expect(first.ok and first.value.stats["match-won"] == {"value": 1, "current": 1}, "a streak starts at 1, with current")
+	_expect(first.ok and not first.value.stats.kills.has("current"), "only streaks carry current")
+	_expect(first.ok and typeof(_value(first, "kills")) == TYPE_INT, "values are ints")
+	var second := await Mioti.report_stats({"kills": 5, "match-won": true, "fastest-exfil-ms": 9000, "best-round": 2, "level": 2})
+	_expect(_value(second, "kills") == 12, "sum adds")
+	_expect(_value(second, "match-won") == 2, "streak counts up")
+	_expect(_value(second, "fastest-exfil-ms") == 5000, "min keeps the smaller")
+	_expect(_value(second, "best-round") == 3, "max keeps the larger")
+	_expect(_value(second, "level") == 2, "last keeps the latest")
+	var lost := await Mioti.report_stats({"match-won": false, "fastest-exfil-ms": 3000})
+	_expect(lost.ok and lost.value.stats["match-won"] == {"value": 2, "current": 0}, "false resets current and keeps the best streak")
+	_expect(_value(lost, "fastest-exfil-ms") == 3000, "min takes a lower value")
+	_expect(_value(lost, "kills") == 12, "the result holds every stat")
+
+	failures.clear()
+	var over := await Mioti.report_stats({"kills": 41})
+	_expect(over.code == "invalid" and "at most 40" in over.message, "a value over the stat's maximum is refused")
+	_expect((await Mioti.report_stats({"match-won": 1})).code == "invalid", "a streak takes only a bool")
+	_expect((await Mioti.report_stats({"kills": true})).code == "invalid", "a sum takes only a number")
+	_expect((await Mioti.report_stats({"kills": 1, "match-won": 3})).code == "invalid", "one bad entry refuses the report")
+	_expect(failures.size() == 4, "refused reports emit failed")
+	var stats := await Mioti.get_stats()
+	_expect(stats.ok and _value(stats, "kills") == 12, "get_stats() reads the stats, and a refused report changed nothing")
+
+	var kills := await Mioti.get_leaderboard("kills")
+	_expect(kills.ok and kills.value.size() == 1 and kills.value[0].score == 12, "a declared board shows the stored value")
+	_expect(kills.ok and Time.get_unix_time_from_datetime_string(str(kills.value[0].achievedAt)) > 0, "a declared board has achievedAt")
+	var fastest := await Mioti.get_leaderboard("fastest-exfil")
+	_expect(fastest.ok and fastest.value.size() == 1 and fastest.value[0].score == 3000, "a min board shows the lowest value")
+	_expect((await Mioti.get_leaderboard("win-streak")).value[0].score == 2, "a streak board shows the best streak")
+	_expect((await Mioti.get_leaderboard("rounds-won")).value.is_empty(), "a board whose stat was never reported is empty")
+	await Mioti.report_stats({"rounds-won": 0})
+	_expect((await Mioti.get_leaderboard("rounds-won")).value.is_empty(), "a higher-first board lists nobody at 0")
+	var fed := await Mioti.submit_score("kills", 5)
+	_expect(fed.code == "invalid" and fed.message == "`kills` is fed by the stat `kills`; report stats instead.", "submit_score() refuses a declared board")
+	_expect((await Mioti.submit_score("main", 50)).ok, "submit_score() still takes other boards")
+
+	var found := await Mioti.report_stats({"headshots": 3})
+	_expect(found.ok and _value(found, "headshots") == 3, "an undeclared stat is accepted in mock mode")
+	_expect(Mioti._discovered == {"headshots": "sum"}, "an undeclared stat is discovered once")
+	_expect((await Mioti.report_stats({"headshots": true})).code == "invalid", "a discovered sum takes only numbers")
+	_expect(Stats.suggestion("headshots", 3) == "\"headshots\": { \"aggregate\": \"sum\" }", "the warning suggests a sum for a number")
+	_expect(Stats.suggestion("won", true) == "\"won\": { \"aggregate\": \"streak\" }", "the warning suggests a streak for a bool")
+
+	Mioti._load_mock()
+	stats = await Mioti.get_stats()
+	_expect(stats.ok and typeof(_value(stats, "kills")) == TYPE_INT and _value(stats, "kills") == 12, "stats survive a reload, as ints")
+	_expect(Stats.as_ints({"stats": {"a": {"value": 3.0, "current": 1.0}}}) == {"stats": {"a": {"value": 3, "current": 1}}}, "results from the browser become ints")
+
+	var room := await Mioti.report_room_result([{"seat": "host", "stats": {"kills": 1}}])
+	_expect(room.code == "not_supported", "report_room_result() isn't supported yet")
+	_expect((await Mioti.report_room_result([])).code == "invalid", "report_room_result() needs a result")
+	_expect((await Mioti.report_room_result([{"seat": "", "stats": {"kills": 1}}])).code == "invalid", "a result needs a seat")
+	_expect((await Mioti.report_room_result([{"seat": "host", "stats": {"kills": -1}}])).code == "invalid", "a result's stats are checked")
+
+	_use_declaration("res://tests/stats/changed.json")
+	var changed := await Mioti.report_stats({"kills": 1})
+	_expect(changed.code == "invalid" and "`kills` was declared as `sum` by an earlier build" in changed.message, "an aggregate can't change between builds")
+	_expect((await Mioti.get_stats()).code == "invalid", "a refused declaration refuses get_stats() too")
+	_expect((await Mioti.submit_score("kills", 1)).ok, "with a refused declaration, no board is declared")
+
+	_use_declaration("res://tests/stats/none.json")
+	var none := await Mioti.report_stats({"won": true})
+	_expect(none.ok and none.value.stats.won == {"value": 1, "current": 1}, "with no mioti.json, stats are discovered")
+	_expect(Mioti._discovered == {"won": "streak"}, "a bool is discovered as a streak")
+
+	Mioti.failed.disconnect(on_failed)
+	_use_declaration(Mioti.DECLARATION_PATH)
+
+
+func _declared(stats: String, boards: String = "") -> Dictionary:
+	var text := "{\"mioti\": 1, \"stats\": %s%s}" % [stats, ", \"boards\": " + boards if boards else ""]
+	return Stats.parse(text)
+
+
+func _declarations() -> void:
+	var example := Stats.parse(FileAccess.get_file_as_string("res://tests/stats/mioti.json"))
+	_expect(example.ok and example.boards.size() == 4 and example.boards[3].format == "duration", "the design's example is accepted")
+	_expect(example.ok and example.stats.kills.maximum == 40 and example.stats.level.maximum == Stats.MAX_VALUE, "maximum defaults to 2^53 - 1")
+	_expect(example.ok and example.unknown == ["later"], "unknown top-level fields are ignored and listed")
+	_expect(example.ok and example.boards[0].format == "number", "format defaults to number")
+	var bad := {
+		"not JSON": Stats.parse("{"),
+		"not an object": Stats.parse("[]"),
+		"mioti not 1": Stats.parse("{\"mioti\": 2, \"stats\": {\"a\": {\"aggregate\": \"sum\"}}}"),
+		"no stats": _declared("{}"),
+		"a bad stat ID": _declared("{\"A\": {\"aggregate\": \"sum\"}}"),
+		"an unknown aggregate": _declared("{\"a\": {\"aggregate\": \"avg\"}}"),
+		"an unknown stat field": _declared("{\"a\": {\"aggregate\": \"sum\", \"x\": 1}}"),
+		"a maximum on a streak": _declared("{\"a\": {\"aggregate\": \"streak\", \"maximum\": 3}}"),
+		"a maximum of 0": _declared("{\"a\": {\"aggregate\": \"sum\", \"maximum\": 0}}"),
+		"a fractional maximum": _declared("{\"a\": {\"aggregate\": \"sum\", \"maximum\": 1.5}}"),
+		"a board of an undeclared stat": _declared("{\"a\": {\"aggregate\": \"sum\"}}", "[{\"id\": \"b\", \"stat\": \"x\", \"title\": \"B\"}]"),
+		"a stat feeding two boards": _declared("{\"a\": {\"aggregate\": \"sum\"}}", "[{\"id\": \"b\", \"stat\": \"a\", \"title\": \"B\"}, {\"id\": \"c\", \"stat\": \"a\", \"title\": \"C\"}]"),
+		"a board ID twice": _declared("{\"a\": {\"aggregate\": \"sum\"}, \"b\": {\"aggregate\": \"sum\"}}", "[{\"id\": \"b\", \"stat\": \"a\", \"title\": \"B\"}, {\"id\": \"b\", \"stat\": \"b\", \"title\": \"C\"}]"),
+		"an empty title": _declared("{\"a\": {\"aggregate\": \"sum\"}}", "[{\"id\": \"b\", \"stat\": \"a\", \"title\": \"\"}]"),
+		"a 41-unit title": _declared("{\"a\": {\"aggregate\": \"sum\"}}", "[{\"id\": \"b\", \"stat\": \"a\", \"title\": \"%s\"}]" % "x".repeat(41)),
+		"a control character in a title": _declared("{\"a\": {\"aggregate\": \"sum\"}}", "[{\"id\": \"b\", \"stat\": \"a\", \"title\": \"a\\u0007\"}]"),
+		"an unknown format": _declared("{\"a\": {\"aggregate\": \"sum\"}}", "[{\"id\": \"b\", \"stat\": \"a\", \"title\": \"B\", \"format\": \"time\"}]"),
+		"an unknown board field": _declared("{\"a\": {\"aggregate\": \"sum\"}}", "[{\"id\": \"b\", \"stat\": \"a\", \"title\": \"B\", \"order\": \"lower\"}]"),
+		"over 16 KiB": Stats.parse("{\"mioti\": 1, \"stats\": {\"a\": {\"aggregate\": \"sum\"}}, \"x\": \"%s\"}" % "y".repeat(16384)),
+	}
+	for what: String in bad:
+		_expect(not bad[what].ok and bad[what].reason != "", "a declaration with %s is refused" % what)
+	var seventeen := {}
+	for i in 17:
+		seventeen["s%d" % i] = {"aggregate": "sum"}
+	_expect(not _declared(JSON.stringify(seventeen)).ok, "a declaration with 17 stats is refused")
+	var nine := []
+	var nine_stats := {}
+	for i in 9:
+		nine_stats["s%d" % i] = {"aggregate": "sum"}
+		nine.append({"id": "b%d" % i, "stat": "s%d" % i, "title": "B"})
+	_expect(not _declared(JSON.stringify(nine_stats), JSON.stringify(nine)).ok, "a declaration with 9 boards is refused")
+	_expect(_declared("{\"a\": {\"aggregate\": \"sum\"}}", "[{\"id\": \"b\", \"stat\": \"a\", \"title\": \"%s\"}]" % "é".repeat(40)).ok, "a title counts UTF-16 units")
+	_expect(not _declared("{\"a\": {\"aggregate\": \"sum\"}}", "[{\"id\": \"b\", \"stat\": \"a\", \"title\": \"%s\"}]" % "😀".repeat(21)).ok, "an emoji is two UTF-16 units")
+	_expect(_declared("{\"a\": {\"aggregate\": \"sum\", \"maximum\": 9007199254740991}}").ok, "maximum can be 2^53 - 1")
+	_expect(Stats.registry_problem({"kills": {"aggregate": "sum"}}, {"kills": "sum", "other": "max"}) == "", "the same aggregate again is fine")
 
 
 func _web_export() -> void:
