@@ -13,8 +13,18 @@ version and SHA-256 in [`sdk.json`](sdk.json). It has no other dependencies.
 2. Unzip it into your project, so the addon is at `res://addons/mioti/`.
 3. Enable **MIOTI Games SDK** under *Project → Project Settings → Plugins*. This adds the `Mioti`
    autoload.
-4. Export for the web with **Thread Support** off, and keep `index.html` as the export's name. No
-   HTML changes are needed: the addon loads the JavaScript SDK itself.
+4. Accept the plugin's offer to set up the Web export, then restart the editor. It adds a Web preset
+   (or fixes yours) with **Thread Support** off, which MIOTI needs, and turns on the ETC2/ASTC
+   texture import that Godot needs for any Web export. Run it again any time from
+   *Project → Tools → MIOTI: Check web export…*.
+5. Export for the web. No HTML changes are needed: the addon loads the JavaScript SDK itself. Check
+   and preview the export with [`mioti`](https://github.com/MitoiGames/mioti-cli):
+
+   ```sh
+   godot --headless --export-release "Web" build/web/index.html
+   mioti pack build/web My-Game.zip
+   mioti preview My-Game.zip --width 1280 --height 720
+   ```
 
 In the editor and in exports other than the web, `Mioti` runs in mock mode: saves go to
 `user://mioti_mock.json` and scores to a local leaderboard, so you can test without the platform.
