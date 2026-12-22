@@ -9,6 +9,9 @@ const CODE := "LOCALGM"
 const KIND_JSON := 0
 const KIND_BYTES := 1
 const KIND_HELLO := 2
+const KIND_ROSTER := 3
+## Names in the local roster: the host is "Mock Player", guests "Mock Player 2" and so on.
+const NAME := "Mock Player"
 const JOIN_TIMEOUT_MS := 3000
 
 var _conn := ENetConnection.new()
@@ -36,6 +39,7 @@ static func open(kind: String, options: Dictionary, tree: SceneTree) -> Dictiona
 		if error != OK:
 			return {"ok": false, "code": "unavailable", "message": "Can't host on port %d: is another instance already hosting?" % port}
 		room._events.append({"t": "status", "status": "connected"})
+		room._share_roster()
 		return {"ok": true, "value": {"backend": room, "code": CODE, "id": "host", "isHost": true, "locked": false}}
 	if room._conn.create_host(1, 2) != OK:
 		return {"ok": false, "code": "unavailable", "message": "Can't open a local connection."}
@@ -103,6 +107,17 @@ func close() -> void:
 	_conn.destroy()
 
 
+## The host tells itself and every guest who is in the room, as the room service does.
+func _share_roster() -> void:
+	var seats := [{"id": "host", "name": NAME}]
+	for guest: String in _guests.values():
+		seats.append({"id": guest, "name": "%s %s" % [NAME, int(guest.trim_prefix("local-")) + 1]})
+	_events.append({"t": "roster", "seats": seats})
+	var body := PackedByteArray([KIND_ROSTER]) + JSON.stringify(seats).to_utf8_buffer()
+	for peer: ENetPacketPeer in _guests.keys():
+		peer.send(0, body, ENetPacketPeer.FLAG_RELIABLE)
+
+
 func _targets(to: String) -> Array:
 	if not _is_host:
 		return [_host_peer] if to in ["host", "*"] and _host_peer else []
@@ -130,11 +145,13 @@ func _service() -> void:
 			var hello := JSON.stringify({"id": guest, "locked": _locked}).to_utf8_buffer()
 			peer.send(0, PackedByteArray([KIND_HELLO]) + hello, ENetPacketPeer.FLAG_RELIABLE)
 			_events.append({"t": "peer", "id": guest, "online": true})
+			_share_roster()
 		elif kind == ENetConnection.EVENT_DISCONNECT:
 			if _is_host:
 				if _guests.has(peer):
 					_events.append({"t": "peer", "id": _guests[peer], "online": false})
 					_guests.erase(peer)
+					_share_roster()
 			else:
 				if not _hello.is_empty():
 					_events.append({"t": "peer", "id": "host", "online": false})
@@ -162,6 +179,11 @@ func _receive(peer: ENetPacketPeer, packet: PackedByteArray, channel: int) -> vo
 				if hello is Dictionary and hello.has("id"):
 					_hello = hello
 					_events.append({"t": "peer", "id": "host", "online": true})
+		KIND_ROSTER:
+			if not _is_host:
+				var seats: Variant = JSON.parse_string(body.get_string_from_utf8())
+				if seats is Array:
+					_events.append({"t": "roster", "seats": seats})
 		KIND_BYTES:
 			if not _hello.is_empty() or _is_host:
 				_events.append({"t": "msg", "from": from, "ch": "fast" if channel == 1 else "game",

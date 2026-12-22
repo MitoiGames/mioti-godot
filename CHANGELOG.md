@@ -2,6 +2,15 @@
 
 This project follows [semantic versioning](https://semver.org).
 
+## 0.4.0
+
+- Rooms: `MiotiRoom.roster` and `roster_changed`, who is in the room with display names, and
+  `MiotiMultiplayerPeer.name_of(peer_id)`. Mock mode names players "Mock Player", "Mock Player 2"…
+- Rooms: `room.share()` opens MIOTI's Invite panel from fullscreen, and `room.invite_link()` gives
+  the link.
+- `Mioti.set_input_mode(mode)` and `Mioti.input_hint()`.
+- Embeds `@mioti/sdk` 0.3.0.
+
 ## 0.3.0
 
 - Multiplayer rooms: `Mioti.create_room`, `join_room`, `find_room` and `invited_room`, and
