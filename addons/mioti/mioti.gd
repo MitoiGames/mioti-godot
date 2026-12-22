@@ -10,6 +10,9 @@ extends Node
 ## `{ "ok": false, "code": "...", "message": "..." }`. Await it:
 ##     var result = await Mioti.save(0, "progress")
 ##
+## Stats: `report_stats`, `get_stats` and `report_room_result`. The game declares its stats and
+## boards in `mioti.json` at the build's root; in mock mode the addon reads `res://mioti.json`.
+##
 ## Rooms: `create_room`, `join_room` and `find_room` give a `MiotiRoom`, and `MiotiMultiplayerPeer`
 ## runs Godot's high-level multiplayer on one. In mock mode rooms run over ENet on this computer.
 
@@ -17,7 +20,10 @@ const PROTOCOL := 1
 const SdkSource := preload("res://addons/mioti/sdk_source.gd")
 const JsRoom := preload("res://addons/mioti/js_room.gd")
 const LocalRoom := preload("res://addons/mioti/local_room.gd")
+const Stats := preload("res://addons/mioti/stats.gd")
 const MOCK_PATH := "user://mioti_mock.json"
+## Where mock mode reads the game's stats declaration.
+const DECLARATION_PATH := "res://mioti.json"
 
 ## The SDK version this addon carries.
 var sdk_version: String = SdkSource.SDK_VERSION
@@ -32,6 +38,11 @@ signal failed(method: String, code: String, message: String)
 var _glue: JavaScriptObject
 var _mock := {"saves": {}, "boards": {}}
 var _rooms: Array[MiotiRoom] = []
+# Mock mode: the declaration read from DECLARATION_PATH, or null until the first stats call.
+var _declaration_path := DECLARATION_PATH
+var _declaration: Variant = null
+# Mock mode: stat ID -> the aggregate an undeclared stat is kept with, warned about once each.
+var _discovered := {}
 
 
 class _Pending:
@@ -99,6 +110,45 @@ func submit_score(board: String, score: int) -> Dictionary:
 
 func get_leaderboard(board: String, limit: int = 10) -> Dictionary:
 	return await _call("getLeaderboard", [board, {"limit": limit}])
+
+
+## Reports what happened in a match, as `{"kills": 7, "match-won": true}`: 1 to 16 stats declared
+## in `mioti.json`, each an int from 0 to 2^53 - 1 or, for a `streak`, a bool. MIOTI adds them up and
+## moves the boards they feed. `value` is `{"stats": {id: {"value": int, "current": int}}}` for every
+## stat the player has, `current` only on streaks. Guests get `unauthenticated`, and a session that
+## opened a room gets `invalid`, as scores do.
+func report_stats(stats: Dictionary) -> Dictionary:
+	var problem := Stats.shape_problem(stats)
+	if problem:
+		return await _refuse("reportStats", problem)
+	return _stats_result(await _call("reportStats", [Stats.normalized(stats)]))
+
+
+## The player's own stats, as `report_stats` gives them.
+func get_stats() -> Dictionary:
+	return _stats_result(await _call("getStats", []))
+
+
+## For a host, what each seat did in a room's match: `[{"seat": id, "stats": {...}}]`, 1 to 16.
+## Not available yet: always fails with `not_supported`.
+func report_room_result(results: Array) -> Dictionary:
+	var problem := Stats.results_problem(results)
+	if problem:
+		return await _refuse("reportRoomResult", problem)
+	return await _call("reportRoomResult", [Stats.normalized_results(results)])
+
+
+func _stats_result(result: Dictionary) -> Dictionary:
+	if result.get("ok", false):
+		result.value = Stats.as_ints(result.value)
+	return result
+
+
+## Fails a call the addon refused before sending it, a frame later, as any other call fails.
+func _refuse(method: String, message: String) -> Dictionary:
+	await get_tree().process_frame
+	failed.emit(method, "invalid", message)
+	return _err("invalid", message)
 
 
 ## Hosts a room. Options: `publicRoom` (true lets `find_room` match it), `maxPlayers` (4, or 6),
@@ -277,6 +327,9 @@ func _mock_call(method: String, args: Array) -> Dictionary:
 			return {"ok": true, "value": metas}
 		"submitScore":
 			var board := str(args[0])
+			var fed := _mock_board(board)
+			if fed:
+				return _err("invalid", "`%s` is fed by the stat `%s`; report stats instead." % [board, fed.stat])
 			var best := _mock_best(board)
 			var score := int(args[1])
 			if best and score <= int(best.score):
@@ -285,8 +338,118 @@ func _mock_call(method: String, args: Array) -> Dictionary:
 			_store_mock()
 			return {"ok": true, "value": {"bestScore": score, "isNewBest": true}}
 		"getLeaderboard":
+			var fed := _mock_board(str(args[0]))
+			if fed:
+				return {"ok": true, "value": _mock_board_entries(fed)}
 			var best := _mock_best(str(args[0]))
 			if not best:
 				return {"ok": true, "value": []}
 			return {"ok": true, "value": [{"rank": 1, "displayName": "Mock Player", "score": int(best.score), "achievedAt": best.achievedAt}]}
+		"reportStats":
+			return _mock_report(args[0])
+		"getStats":
+			var declaration := _mock_declaration()
+			if not declaration.ok:
+				return _err("invalid", declaration.reason)
+			return {"ok": true, "value": Stats.result(_mock_stats())}
+		"reportRoomResult":
+			return _err("not_supported", "Room results can't be reported yet.")
 	return _err("invalid", "Unknown method.")
+
+
+## The declaration from `res://mioti.json`, read once. With no file, every stat is undeclared.
+func _mock_declaration() -> Dictionary:
+	if _declaration is Dictionary:
+		return _declaration
+	if not FileAccess.file_exists(_declaration_path):
+		_declaration = {"ok": true, "missing": true, "stats": {}, "boards": []}
+		return _declaration
+	_declaration = Stats.parse(FileAccess.get_file_as_string(_declaration_path))
+	if _declaration.ok:
+		var registry: Dictionary = _mock_stats().aggregates
+		var problem := Stats.registry_problem(_declaration.stats, registry)
+		if problem:
+			_declaration = {"ok": false, "reason": problem + " (in mock mode, delete %s to start over)" % MOCK_PATH}
+		else:
+			for id: String in _declaration.stats:
+				registry[id] = _declaration.stats[id].aggregate
+			_store_mock()
+			for key: String in _declaration.unknown:
+				push_warning("MIOTI: %s has an unknown top-level field \"%s\"; it's ignored." % [_declaration_path, key])
+	if not _declaration.ok:
+		push_error("MIOTI: %s is refused, so every stats report fails: %s" % [_declaration_path, _declaration.reason])
+	return _declaration
+
+
+## The mock's stats store: `{"values", "current", "at", "aggregates"}`. Older mock files have none.
+func _mock_stats() -> Dictionary:
+	var store: Variant = _mock.get("stats")
+	if not store is Dictionary:
+		store = {}
+		_mock.stats = store
+	for key in ["values", "current", "at", "aggregates"]:
+		if not store.get(key) is Dictionary:
+			store[key] = {}
+	return store
+
+
+## The declared board with this ID, or an empty Dictionary.
+func _mock_board(board: String) -> Dictionary:
+	var declaration := _mock_declaration()
+	if declaration.ok:
+		for declared: Dictionary in declaration.boards:
+			if declared.id == board:
+				return declared
+	return {}
+
+
+## A declared board's entries: the mock player's stored value, once it's above 0 on a higher-first
+## board or after the first report on a lower-first one.
+func _mock_board_entries(board: Dictionary) -> Array:
+	var store := _mock_stats()
+	if not store.values.has(board.stat):
+		return []
+	var value := int(store.values[board.stat])
+	var aggregate: String = _mock_declaration().stats[board.stat].aggregate
+	if value <= 0 and not Stats.lower_first(aggregate):
+		return []
+	return [{"rank": 1, "displayName": "Mock Player", "score": value, "achievedAt": str(store.at.get(board.stat, "1970-01-01T00:00:00Z"))}]
+
+
+func _mock_report(stats: Dictionary) -> Dictionary:
+	var declaration := _mock_declaration()
+	if not declaration.ok:
+		return _err("invalid", declaration.reason)
+	var aggregates := {}
+	for id: String in stats:
+		var value: Variant = stats[id]
+		var stat: Variant = declaration.stats.get(id)
+		if stat == null:
+			stat = {"aggregate": _discover(id, value, declaration.has("missing")), "maximum": Stats.MAX_VALUE}
+		var problem := Stats.value_problem(id, value, stat)
+		if problem:
+			return _err("invalid", problem)
+		aggregates[id] = stat.aggregate
+	var store := _mock_stats()
+	var now := Time.get_datetime_string_from_system(true) + "Z"
+	for id: String in stats:
+		if Stats.apply(store, id, aggregates[id], stats[id]):
+			store.at[id] = now
+	_store_mock()
+	return {"ok": true, "value": Stats.result(store)}
+
+
+## The aggregate the mock keeps an undeclared stat with, warning once per stat with a declaration
+## to paste. The platform refuses undeclared stats.
+func _discover(id: String, value: Variant, no_file: bool) -> String:
+	if _discovered.has(id):
+		return _discovered[id]
+	var aggregate := "streak" if value is bool else "sum"
+	_discovered[id] = aggregate
+	var entry := Stats.suggestion(id, value)
+	var advice := "There's no %s, so MIOTI will refuse every stats report. Create it, for example:\n{ \"mioti\": 1, \"stats\": { %s } }" % [_declaration_path, entry]
+	if not no_file:
+		advice = "MIOTI will refuse it. Add it to \"stats\" in %s, for example:\n%s" % [_declaration_path, entry]
+	var others := ", ".join(Stats.AGGREGATES.filter(func(other: String) -> bool: return other != aggregate))
+	push_warning("MIOTI: the stat \"%s\" isn't declared. %s\nThe mock adds it up as a %s; the other aggregates are %s." % [id, advice, aggregate, others])
+	return aggregate

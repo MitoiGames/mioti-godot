@@ -1,0 +1,6 @@
+{
+  "mioti": 1,
+  "stats": {
+    "kills": { "aggregate": "max" }
+  }
+}
