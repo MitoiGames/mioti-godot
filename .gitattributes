@@ -1,0 +1,4 @@
+# The Godot Asset Library and GitHub's source archives get only the addon.
+/** export-ignore
+/addons !export-ignore
+/addons/** !export-ignore

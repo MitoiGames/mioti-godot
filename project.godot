@@ -1,0 +1,17 @@
+; The sample project. The addon itself is addons/mioti/: copy that folder into your project.
+
+config_version=5
+
+[application]
+
+config/name="MIOTI SDK Sample"
+run/main_scene="res://sample/main.tscn"
+config/features=PackedStringArray("4.3")
+
+[autoload]
+
+Mioti="*res://addons/mioti/mioti.gd"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/mioti/plugin.cfg")
