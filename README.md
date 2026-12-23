@@ -131,8 +131,11 @@ guests (`SceneMultiplayer.server_relay`, on by default). Reliable RPCs travel on
 channel; `unreliable` and `unreliable_ordered` ones on an unordered channel that never retransmits,
 so a lost snapshot doesn't hold up the next. Packets are at most 16 KiB.
 
-- `peer.host({"publicRoom": true})` lets `peer.find()` match the room. Default rooms are code-only.
-- `peer.host({"maxPlayers": 6})` makes six seats instead of four.
+- `peer.host({"publicRoom": true})` lets `peer.find()` match the legacy unnamed room. Default rooms are code-only.
+- Named matchmaking uses `peer.host({"publicRoom": true, "queue": "casual-1v1", "capacity": 2})`
+  and `peer.find({"queue": "casual-1v1"})`. Queue names are lowercase slugs; capacity is 2 or 4.
+  The room locks and emits status `full` at capacity. Discovery is exact by game, build and queue.
+- `peer.host({"maxPlayers": 6})` makes six seats instead of four for a legacy custom room.
 - `await Mioti.invited_room()` gives the code from an invite link the player opened, or `null`.
   When the host is in a room, MIOTI's Play bar shows an **Invite** button with a link and QR code.
   From inside the game, even in fullscreen, `await peer.room.share()` leaves fullscreen and opens

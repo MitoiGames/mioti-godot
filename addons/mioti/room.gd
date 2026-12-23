@@ -24,7 +24,8 @@ signal peer(id: String, online: bool)
 signal message(from: String, data: Variant, channel: String)
 ## Who is in the room changed. `roster` is the new `roster`.
 signal roster_changed(roster: Array[Dictionary])
-## `connected`, `reconnecting`, `locked`, `unlocked`, `closed`, `negotiation_failed`,
+## `connected`, `reconnecting`, `locked`, `unlocked`, `full` (a queued room reached capacity),
+## `closed`, `negotiation_failed`,
 ## `peer_unavailable`, `overflow`, or a room error code.
 signal status(status: String)
 

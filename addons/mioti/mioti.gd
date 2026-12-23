@@ -152,7 +152,9 @@ func _refuse(method: String, message: String) -> Dictionary:
 
 
 ## Hosts a room. Options: `publicRoom` (true lets `find_room` match it), `maxPlayers` (4, or 6),
-## `relayOnly` (always use the relay), and in mock mode `mock_port`. `value` is a `MiotiRoom`.
+## `queue` plus `capacity` (2 or 4) for named matchmaking, `relayOnly` (always use the relay), and in
+## mock mode `mock_port`. Queued rooms must be public and don't use `maxPlayers`. `value` is a
+## `MiotiRoom`.
 ## Players must be signed in: guests get `unauthenticated`, and the platform asks them to sign in.
 func create_room(options: Dictionary = {}) -> Dictionary:
 	return await _open_room("create", "", options)
@@ -182,7 +184,7 @@ func _open_room(kind: String, code: String, options: Dictionary) -> Dictionary:
 	var result: Dictionary
 	if _glue:
 		var picked := {}
-		for key in ["publicRoom", "maxPlayers", "relayOnly"]:
+		for key in ["publicRoom", "maxPlayers", "queue", "capacity", "relayOnly"]:
 			if options.has(key):
 				picked[key] = options[key]
 		result = await _Pending.new(_glue.rooms.open(kind, code, JSON.stringify(picked))).finished

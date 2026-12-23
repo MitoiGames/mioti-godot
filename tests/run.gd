@@ -317,6 +317,23 @@ func _rooms() -> void:
 	_expect(await _until(func() -> bool: return not guest.is_open), "the guest's room closes when the host leaves")
 	_expect("closed" in guest_status, "the guest gets the closed status")
 
+	var invalid_queue := await Mioti.create_room({"mock_port": PORT + 1, "queue": "Casual", "capacity": 2,
+		"publicRoom": true})
+	_expect(not invalid_queue.ok and invalid_queue.code == "invalid", "queued room options are validated")
+	var queued := await Mioti.create_room({"mock_port": PORT + 1, "queue": "casual-1v1", "capacity": 2,
+		"publicRoom": true})
+	_expect(queued.ok, "a named two-player queue hosts in mock mode")
+	var queued_host: MiotiRoom = queued.value
+	var queued_status: Array[String] = []
+	queued_host.status.connect(func(s: String) -> void: queued_status.append(s))
+	var matched := await Mioti.find_room({"mock_port": PORT + 1, "queue": "casual-1v1"})
+	_expect(matched.ok, "find_room joins the named local queue")
+	_expect(await _until(func() -> bool: return "full" in queued_status and queued_host.locked),
+		"a queued room locks and reports full at capacity")
+	var too_late := await Mioti.find_room({"mock_port": PORT + 1, "queue": "casual-1v1"})
+	_expect(not too_late.ok, "a full queued room admits nobody else")
+	queued_host.close()
+
 
 func _big() -> PackedByteArray:
 	var data := PackedByteArray()
