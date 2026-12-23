@@ -2,6 +2,11 @@
 
 This project follows [semantic versioning](https://semver.org).
 
+## 0.6.0
+
+- Named matchmaking queues: pass `queue` and 2/4-player `capacity` when hosting a public room, and the same `queue` to `find_room` / `MiotiMultiplayerPeer.find`. Queued rooms lock and emit `full` at capacity; local mock mode matches the behavior.
+- Embeds `@mioti/sdk` 0.5.0 (protocol schema revision 1.4.0).
+
 ## 0.5.0
 
 - Stats and declared leaderboards: `Mioti.report_stats(stats)`, `Mioti.get_stats()` and

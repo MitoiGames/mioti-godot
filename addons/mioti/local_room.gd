@@ -10,6 +10,7 @@ const KIND_JSON := 0
 const KIND_BYTES := 1
 const KIND_HELLO := 2
 const KIND_ROSTER := 3
+const KIND_STATUS := 4
 ## Names in the local roster: the host is "Mock Player", guests "Mock Player 2" and so on.
 const NAME := "Mock Player"
 const JOIN_TIMEOUT_MS := 3000
@@ -34,7 +35,14 @@ static func open(kind: String, options: Dictionary, tree: SceneTree) -> Dictiona
 	var port := int(options.get("mock_port", DEFAULT_PORT))
 	if kind == "create":
 		room._is_host = true
-		room._max_guests = 5 if int(options.get("maxPlayers", 4)) == 6 else 3
+		var queue: Variant = options.get("queue")
+		if queue != null:
+			if not _valid_queue(queue) or options.get("publicRoom") != true or not options.get("capacity") in [2, 4] \
+					or options.has("maxPlayers"):
+				return {"ok": false, "code": "invalid", "message": "Queued rooms need a valid queue, publicRoom true and capacity 2 or 4."}
+			room._max_guests = int(options.capacity) - 1
+		else:
+			room._max_guests = 5 if int(options.get("maxPlayers", 4)) == 6 else 3
 		var error := room._conn.create_host_bound("127.0.0.1", port, room._max_guests + 1, 2)
 		if error != OK:
 			return {"ok": false, "code": "unavailable", "message": "Can't host on port %d: is another instance already hosting?" % port}
@@ -57,6 +65,16 @@ static func open(kind: String, options: Dictionary, tree: SceneTree) -> Dictiona
 	room._events.push_front({"t": "status", "status": "connected"})
 	return {"ok": true, "value": {"backend": room, "code": CODE, "id": room._hello.id, "isHost": false,
 			"locked": bool(room._hello.locked)}}
+
+
+static func _valid_queue(value: Variant) -> bool:
+	if not value is String or not (1 <= (value as String).length() and (value as String).length() <= 32):
+		return false
+	for character: String in value:
+		if not (character >= "a" and character <= "z") and not (character >= "0" and character <= "9") \
+				and character != "-":
+			return false
+	return true
 
 
 func queue(item: Dictionary) -> bool:
@@ -118,6 +136,13 @@ func _share_roster() -> void:
 		peer.send(0, body, ENetPacketPeer.FLAG_RELIABLE)
 
 
+func _share_status(what: String) -> void:
+	_events.append({"t": "status", "status": what})
+	var body := PackedByteArray([KIND_STATUS]) + what.to_utf8_buffer()
+	for peer: ENetPacketPeer in _guests.keys():
+		peer.send(0, body, ENetPacketPeer.FLAG_RELIABLE)
+
+
 func _targets(to: String) -> Array:
 	if not _is_host:
 		return [_host_peer] if to in ["host", "*"] and _host_peer else []
@@ -146,6 +171,9 @@ func _service() -> void:
 			peer.send(0, PackedByteArray([KIND_HELLO]) + hello, ENetPacketPeer.FLAG_RELIABLE)
 			_events.append({"t": "peer", "id": guest, "online": true})
 			_share_roster()
+			if _guests.size() >= _max_guests:
+				_locked = true
+				_share_status("full")
 		elif kind == ENetConnection.EVENT_DISCONNECT:
 			if _is_host:
 				if _guests.has(peer):
@@ -184,6 +212,12 @@ func _receive(peer: ENetPacketPeer, packet: PackedByteArray, channel: int) -> vo
 				var seats: Variant = JSON.parse_string(body.get_string_from_utf8())
 				if seats is Array:
 					_events.append({"t": "roster", "seats": seats})
+		KIND_STATUS:
+			if not _is_host:
+				var what := body.get_string_from_utf8()
+				if what == "full":
+					_locked = true
+					_events.append({"t": "status", "status": what})
 		KIND_BYTES:
 			if not _hello.is_empty() or _is_host:
 				_events.append({"t": "msg", "from": from, "ch": "fast" if channel == 1 else "game",
