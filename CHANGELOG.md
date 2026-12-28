@@ -2,6 +2,17 @@
 
 This project follows [semantic versioning](https://semver.org).
 
+## 0.7.0
+
+- Web exports load the browser SDK as an inline script instead of `JavaScriptBridge.eval`. MIOTI's
+  game pages allow inline scripts but not `eval`, so 0.6.0 and earlier couldn't reach the platform
+  there: rooms failed with "Can't host on port 24680", and saves, scores and stats stayed in the
+  browser.
+- On the web, if the browser SDK can't load, every call and room now fails with `unavailable`, and
+  `Mioti.mode` is `unavailable`. It never falls back to mock mode in a browser.
+- Embeds `@mioti/sdk` 0.6.0 (protocol schema revision 1.5.0), which adds build capabilities to
+  `mioti.json`. Request `capabilities.online_multiplayer` there to use rooms on MIOTI.
+
 ## 0.6.0
 
 - Named matchmaking queues: pass `queue` and 2/4-player `capacity` when hosting a public room, and the same `queue` to `find_room` / `MiotiMultiplayerPeer.find`. Queued rooms lock and emit `full` at capacity; local mock mode matches the behavior.
