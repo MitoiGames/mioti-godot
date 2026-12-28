@@ -27,7 +27,8 @@ const DECLARATION_PATH := "res://mioti.json"
 
 ## The SDK version this addon carries.
 var sdk_version: String = SdkSource.SDK_VERSION
-## `bridge` inside the platform, `mock` otherwise.
+## `bridge` inside the platform, `mock` in the editor and other exports, `unavailable` on the web when
+## the JavaScript SDK couldn't load.
 var mode := "mock"
 
 ## Emitted after `ready()` resolves.
@@ -62,12 +63,39 @@ func _ready() -> void:
 	# Rooms send and receive after the game's own _process, once a frame.
 	process_priority = 1000
 	if OS.has_feature("web"):
-		var source := Marshalls.base64_to_utf8(SdkSource.SOURCE_BASE64)
-		JavaScriptBridge.eval("if (!window.Mioti) {" + source + "; window.Mioti = Mioti;}", true)
+		_load_web_sdk()
 		_glue = JavaScriptBridge.get_interface("Mioti")
-		mode = str(JavaScriptBridge.eval("window.Mioti.getMioti().mode", true))
+		if _glue:
+			mode = str(_glue.getMioti().mode)
+		else:
+			# Never fall back to mock mode on the web: saves and rooms would silently stay in
+			# this browser, and rooms would try ENet, which browsers can't run.
+			mode = "unavailable"
+			push_error("MIOTI: the JavaScript SDK didn't load, so every call fails with `unavailable`.")
 	else:
 		_load_mock()
+
+
+## Adds the embedded JavaScript SDK to the page as an inline script. Never `eval`: MIOTI's game
+## pages allow inline scripts but not `eval`, so `JavaScriptBridge.eval` would be blocked.
+func _load_web_sdk() -> void:
+	var window := JavaScriptBridge.get_interface("window")
+	if window == null or window.Mioti != null:
+		return
+	var document := JavaScriptBridge.get_interface("document")
+	var script: JavaScriptObject = document.createElement("script")
+	var source := Marshalls.base64_to_utf8(SdkSource.SOURCE_BASE64)
+	script.text = "if (!window.Mioti) {" + source + "; window.Mioti = Mioti;}"
+	document.head.appendChild(script)
+
+
+## True on the web when the JavaScript SDK couldn't load. Every call then fails instead of using mock mode.
+func _web_unavailable() -> bool:
+	return OS.has_feature("web") and not _glue
+
+
+const _UNAVAILABLE := {"ok": false, "code": "unavailable",
+		"message": "MIOTI couldn't load in this page. Reload, or check the browser console."}
 
 
 func ready() -> Dictionary:
@@ -175,6 +203,9 @@ func find_room(options: Dictionary = {}) -> Dictionary:
 func invited_room() -> Dictionary:
 	if not _glue:
 		await get_tree().process_frame
+		if _web_unavailable():
+			failed.emit("invited_room", _UNAVAILABLE.code, _UNAVAILABLE.message)
+			return _UNAVAILABLE.duplicate()
 		return {"ok": true, "value": null}
 	var result: Dictionary = await _Pending.new(_glue.rooms.invited()).finished
 	return result
@@ -190,6 +221,9 @@ func _open_room(kind: String, code: String, options: Dictionary) -> Dictionary:
 		result = await _Pending.new(_glue.rooms.open(kind, code, JSON.stringify(picked))).finished
 		if result.get("ok", false):
 			result.value.backend = JsRoom.new(_glue.rooms, float(result.value.handle))
+	elif _web_unavailable():
+		await get_tree().process_frame
+		result = _UNAVAILABLE.duplicate()
 	else:
 		result = await LocalRoom.open(kind, options, get_tree())
 	if not result.get("ok", false):
@@ -233,6 +267,9 @@ func _call(method: String, args: Array) -> Dictionary:
 	if _glue:
 		var pending := _Pending.new(_glue.callJson(method, JSON.stringify(args)))
 		result = await pending.finished
+	elif _web_unavailable():
+		await get_tree().process_frame
+		result = _UNAVAILABLE.duplicate()
 	else:
 		await get_tree().process_frame
 		result = _mock_call(method, args)

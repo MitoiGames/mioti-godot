@@ -27,6 +27,13 @@ version and SHA-256 in [`sdk.json`](sdk.json). It has no other dependencies.
    mioti preview My-Game.zip --width 1280 --height 720
    ```
 
+On the web the addon adds the JavaScript SDK as an inline script, never `eval`, because MIOTI's game
+pages block `eval`. If it can't load, every call fails with `unavailable` instead of using mock mode.
+
+To use rooms on MIOTI, request the capability in `mioti.json`:
+`"capabilities": { "online_multiplayer": { "protocol": 1, "max_players": 4 } }` (4 or 6). MIOTI's
+upload scanner grants it to that build; without it, rooms fail on the platform.
+
 In the editor and in exports other than the web, `Mioti` runs in mock mode: saves go to
 `user://mioti_mock.json` and scores and stats to a local leaderboard, so you can test without the
 platform.
